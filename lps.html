@@ -1,0 +1,210 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Mini LPS Prototype</title>
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; margin: 12px; background:#f0f6fb; }
+  #hud { margin-bottom:10px; }
+  #money { font-weight:bold; }
+  #game { width:800px; height:480px; background:#cfefff; border:2px solid #66a; position:relative; overflow:hidden; }
+  .house { width:80px; height:80px; background:#fff3; border:2px solid #c88; border-radius:10px; position:absolute; display:flex; align-items:center; justify-content:center; cursor:pointer; }
+  .coin { width:28px; height:28px; border-radius:50%; background:gold; position:absolute; display:flex; align-items:center; justify-content:center; font-weight:bold; cursor:pointer; box-shadow:0 2px 4px rgba(0,0,0,.3); }
+  #controls { margin-top:8px; }
+  button{ margin-right:6px; }
+  #villages { margin-left:10px; display:inline-block; vertical-align:middle;}
+</style>
+</head>
+<body>
+  <div id="hud">
+    Monete: <span id="money">0</span>
+    <span id="villages">
+      <button id="btnPlace">Posiziona casa</button>
+      <button id="btnVisit">Visita villaggio demo</button>
+      <button id="btnReset">Reset</button>
+    </span>
+  </div>
+
+  <div id="game"></div>
+
+<script>
+(() => {
+  const game = document.getElementById('game');
+  const moneyEl = document.getElementById('money');
+  const btnPlace = document.getElementById('btnPlace');
+  const btnVisit = document.getElementById('btnVisit');
+  const btnReset = document.getElementById('btnReset');
+
+  let money = 0;
+  let placing = false;
+  let houses = [];
+  let coins = [];
+  let petIdCounter = 1;
+
+  function updateMoneyUI(){ moneyEl.textContent = Math.floor(money); }
+
+  // Pet coin generation loop (runs every second)
+  setInterval(() => {
+    const now = Date.now();
+    houses.forEach(h=>{
+      // generate fractional coins over time based on rate
+      h.accumulator = (h.accumulator || 0) + h.coinRate/60; // coinRate per minute => per second add coinRate/60
+      if (h.accumulator >= 1) {
+        // spawn coin(s)
+        const toSpawn = Math.floor(h.accumulator);
+        h.accumulator -= toSpawn;
+        for(let i=0;i<toSpawn;i++) spawnCoin(h);
+      }
+    });
+    // small chance to spawn random bonus coin
+    if(Math.random() < 0.02) spawnRandomBonus();
+  }, 1000);
+
+  function spawnCoin(house) {
+    const coin = document.createElement('div');
+    coin.className = 'coin';
+    coin.textContent = '¢';
+    const x = house.x + 10 + Math.random()*40;
+    const y = house.y - 30 - Math.random()*10;
+    coin.style.left = x + 'px';
+    coin.style.top = y + 'px';
+    coin.dataset.value = 1;
+    game.appendChild(coin);
+    coins.push(coin);
+    coin.addEventListener('click', ()=> {
+      collectCoin(coin);
+    });
+    // animate float up and fade
+    const life = 6000 + Math.random()*3000;
+    const start = Date.now();
+    const id = setInterval(()=> {
+      const t = (Date.now()-start)/life;
+      if(t>1){ clearInterval(id); if(coin.parentNode) coin.remove(); removeCoinFromArray(coin); return; }
+      coin.style.top = (parseFloat(coin.style.top) - 0.25) + 'px';
+      coin.style.opacity = (1 - t).toString();
+    }, 50);
+  }
+
+  function spawnRandomBonus(){
+    const coin = document.createElement('div');
+    coin.className = 'coin';
+    coin.textContent = '★';
+    const x = 20 + Math.random()*(game.clientWidth-40);
+    const y = 20 + Math.random()*(game.clientHeight-200);
+    coin.style.left = x + 'px';
+    coin.style.top = y + 'px';
+    coin.dataset.value = 10;
+    game.appendChild(coin);
+    coins.push(coin);
+    coin.addEventListener('click', ()=> collectCoin(coin));
+    setTimeout(()=>{ if(coin.parentNode) coin.remove(); removeCoinFromArray(coin); }, 10000);
+  }
+
+  function collectCoin(coinEl){
+    const val = parseInt(coinEl.dataset.value||1);
+    money += val;
+    updateMoneyUI();
+    if(coinEl.parentNode) coinEl.parentNode.removeChild(coinEl);
+    removeCoinFromArray(coinEl);
+  }
+
+  function removeCoinFromArray(coinEl){
+    const i = coins.indexOf(coinEl);
+    if(i>=0) coins.splice(i,1);
+  }
+
+  btnPlace.addEventListener('click', ()=> {
+    placing = !placing;
+    btnPlace.textContent = placing ? 'Clicca sulla mappa per posizionare' : 'Posiziona casa';
+  });
+
+  game.addEventListener('click', (e)=> {
+    if(!placing) return;
+    const rect = game.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    createHouse(x-40, y-40);
+    placing = false;
+    btnPlace.textContent = 'Posiziona casa';
+  });
+
+  function createHouse(x,y, opts = {}) {
+    const house = document.createElement('div');
+    house.className = 'house';
+    house.style.left = x + 'px';
+    house.style.top = y + 'px';
+    house.textContent = 'Casa';
+    game.appendChild(house);
+
+    const data = {
+      id: 'h'+(houses.length+1),
+      x: x,
+      y: y,
+      coinRate: opts.coinRate || (1 + Math.random()*2), // 1-3 coins per minute
+      pet: { id: petIdCounter++, species: randomSpecies() },
+      el: house
+    };
+    houses.push(data);
+
+    // click to collect all coins from this house (spawn instant coin for collectability)
+    house.addEventListener('click', (ev)=> {
+      // prevent place-mode click
+      ev.stopPropagation();
+      // spawn immediate collectable coin
+      const quick = document.createElement('div');
+      quick.className = 'coin';
+      quick.textContent = '¢';
+      quick.style.left = (data.x+20)+'px';
+      quick.style.top = (data.y-20)+'px';
+      quick.dataset.value = Math.max(1, Math.floor(data.coinRate));
+      game.appendChild(quick);
+      coins.push(quick);
+      quick.addEventListener('click', ()=> collectCoin(quick));
+      setTimeout(()=>{ if(quick.parentNode) quick.remove(); removeCoinFromArray(quick); }, 7000);
+    });
+
+    // small pet icon
+    const p = document.createElement('div');
+    p.style.position='absolute'; p.style.left=(x+6)+'px'; p.style.top=(y+40)+'px';
+    p.style.fontSize='12px'; p.style.color='#333'; p.textContent = data.pet.species;
+    game.appendChild(p);
+    data.petEl = p;
+    return data;
+  }
+
+  function randomSpecies(){
+    const list = ['gatto','cane','coniglio','cavallo','pappagallo'];
+    return list[Math.floor(Math.random()*list.length)];
+  }
+
+  btnVisit.addEventListener('click', ()=> {
+    // clear current
+    houses.forEach(h=>{ if(h.el.parentNode) h.el.parentNode.removeChild(h.el); if(h.petEl && h.petEl.parentNode) h.petEl.parentNode.removeChild(h.petEl); });
+    houses = [];
+    // spawn demo village with preset houses and higher coinRate
+    createHouse(60,80,{coinRate:3.5});
+    createHouse(200,120,{coinRate:2.2});
+    createHouse(340,70,{coinRate:4.0});
+    createHouse(520,150,{coinRate:1.6});
+    // small popup
+    alert('Sei in visita al villaggio demo: le case qui generano più monete!');
+  });
+
+  btnReset.addEventListener('click', ()=>{
+    // clear coins & houses, reset money
+    coins.forEach(c=>{ if(c.parentNode) c.parentNode.removeChild(c); });
+    coins = [];
+    houses.forEach(h=>{ if(h.el.parentNode) h.el.parentNode.removeChild(h.el); if(h.petEl) h.petEl.remove(); });
+    houses = [];
+    money = 0;
+    updateMoneyUI();
+  });
+
+  // seed one house to start
+  createHouse(120,240,{coinRate:1.5});
+  createHouse(300,260,{coinRate:1.0});
+  updateMoneyUI();
+})();
+</script>
+</body>
+</html>
